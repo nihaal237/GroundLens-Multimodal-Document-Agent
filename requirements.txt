@@ -1,0 +1,32 @@
+# --- PDF extraction ---
+pymupdf==1.24.9          # native text + bbox extraction, page rendering to images
+pdfplumber==0.11.4       # table extraction fallback
+pytesseract==0.3.13      # OCR wrapper (requires system tesseract binary installed separately)
+pillow==10.4.0           # image handling
+
+# --- Chunking / embeddings / vector store ---
+sentence-transformers==3.0.1
+chromadb==0.5.5
+
+# --- Agent orchestration ---
+langgraph==0.2.14
+langchain==0.2.14
+langchain-core==0.2.35
+
+# --- VLM client (API-based, swappable to self-hosted later) ---
+requests==2.32.3
+openai==1.42.0           # Together AI / Fireworks both expose OpenAI-compatible endpoints
+
+# --- Config ---
+python-dotenv==1.0.1
+
+# --- Backend API ---
+fastapi==0.112.2
+uvicorn==0.30.6
+python-multipart==0.0.9
+
+# --- Dev/test PDF generation ---
+reportlab==4.2.2
+
+# --- Eval ---
+python-Levenshtein==0.25.1
