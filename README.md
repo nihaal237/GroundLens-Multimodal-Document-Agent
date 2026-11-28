@@ -10,22 +10,20 @@ real page structure, and uses a vision-language model to answer questions
 
 ## Features
 
+The current ingestion pipeline detects regions within each page. A mixed page
+can yield a Markdown table, OCR text from an embedded image, and native text
+paragraphs. Try it with `test_data/sample_mixed_page.pdf`.
+
 ### 🧭 Automatic page routing
-Every page is classified before extraction even starts — `native_text`,
-`scanned`, or `table_heavy` — based on whether it has a real text layer and
-whether its line structure looks tabular. This matters because running OCR
-on a page that already has perfect text *loses* accuracy (OCR always
-introduces some error native extraction doesn't have), and running plain
-text extraction on a table destroys row/column structure. Getting this
-routing right before anything else happens is what makes the rest of the
-pipeline actually reliable.
+pdfplumber detects tables, and PyMuPDF locates embedded images and native
+text blocks. The detector skips native text blocks that substantially
+overlap a table or image.
 
 ### 📄 Three extraction paths, one uniform output
 - **Native text** (PyMuPDF) — reads text directly from the PDF's internal
   data structures, with exact bounding boxes, no recognition error possible.
-- **OCR** (Tesseract) — for scanned pages with no text layer at all. Renders
-  the page at 300 DPI, extracts per-word confidence scores, and reconstructs
-  full lines from individual OCR'd words.
+- **OCR** (Tesseract) — renders embedded image regions at 300 DPI and
+  reconstructs lines from recognized words.
 - **Table extraction** (pdfplumber) — detects real grid structure (ruling
   lines or aligned whitespace) and preserves actual row/column relationships
   as Markdown, instead of flattening a table into meaningless space-joined text.
@@ -41,10 +39,6 @@ real semantic unit on the page:
 - one paragraph block (native pages)
 - one merged OCR text block (scanned pages)
 - one **entire table**, never split, ever
-
-If a page is classified as table-heavy but table detection comes up empty
-(heuristic misfire), the chunker falls back to native text extraction rather
-than silently dropping content.
 
 ### 🔎 Semantic retrieval with full spatial metadata
 Every chunk is embedded and stored in a local Chroma vector index — but
@@ -75,12 +69,9 @@ This is a real, diagnosed failure mode from development (not a hypothetical)
 — see `_seems_not_found()` in `agent/graph.py`.
 
 ### 🎯 Visual grounding in the UI
-The frontend doesn't just show a text answer — it renders the actual source
-page image with a highlighted, pulsing box positioned exactly over the
-region the answer came from, converted from the stored PDF-point bounding
-box into on-screen percentage coordinates. This is the single most
-convincing part of the demo: you can visually verify the agent isn't
-hallucinating.
+The frontend shows the page used for the answer and highlights its
+highest-ranked retrieved chunk using the stored PDF bounding box. The
+model separately returns a textual description of its evidence.
 
 ### 🕸️ LangGraph orchestration with real control flow
 The whole pipeline (`retrieve → ground_answer → verify → retry-or-end`) is
@@ -136,6 +127,32 @@ Python package — `pytesseract` is only a wrapper around it):
 
 ## Configure the VLM
 
-```bash
-cp .env.example .env
+Create a `.env` file in the repository root. For a hosted vision model, use:
+
+```dotenv
+QWEN_BACKEND=api
+VLM_API_KEY=your-provider-key
+VLM_API_BASE=https://api.together.xyz/v1
+VLM_MODEL_NAME=Qwen/Qwen2-VL-7B-Instruct
 ```
+
+The endpoint and model above are the code defaults. Set them to values
+supported by your provider.
+
+## Run locally
+
+Start the backend from the repository root:
+
+```bash
+python -m uvicorn main:app --reload --port 8000
+```
+
+Start the frontend in a second terminal:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`.

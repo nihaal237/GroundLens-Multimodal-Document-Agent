@@ -87,22 +87,26 @@ async def ask_question(req: AskRequest):
 
     bbox = None
     page_w = page_h = None
-    if result["target_page"] is not None and result["retrieved_chunks"]:
-        top_hit_meta = result["retrieved_chunks"][0]["metadata"]
-        bbox = [
-            top_hit_meta["bbox_x0"], top_hit_meta["bbox_y0"],
-            top_hit_meta["bbox_x1"], top_hit_meta["bbox_y1"],
-        ]
-        doc = fitz.open(_pdf_paths[req.pdf_id])
-        page = doc[result["target_page"]]
-        page_w, page_h = page.rect.width, page.rect.height
-        doc.close()
+    target_page = result["target_page"]
+    if target_page is not None:
+        for hit in result["retrieved_chunks"]:
+            metadata = hit["metadata"]
+            if metadata["page_num"] == target_page:
+                bbox = [
+                    metadata["bbox_x0"], metadata["bbox_y0"],
+                    metadata["bbox_x1"], metadata["bbox_y1"],
+                ]
+                break
+
+        with fitz.open(_pdf_paths[req.pdf_id]) as doc:
+            rect = doc[target_page].rect
+            page_w, page_h = rect.width, rect.height
 
     return AskResponse(
         answer=result["answer"] or "",
         grounding=result["grounding"] or "",
         confidence=result["confidence"] or "unknown",
-        page_num=result["target_page"],
+        page_num=target_page,
         bbox=bbox,
         page_width_pt=page_w,
         page_height_pt=page_h,
