@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import "./App.css";
 
 const API_BASE = "http://localhost:8000";
 const DOCUMENT_STORAGE_KEY = "groundlens.document";
@@ -12,6 +13,17 @@ function readSavedDocument() {
   }
 }
 
+async function responseError(response) {
+  const body = await response.text();
+  try {
+    const { detail } = JSON.parse(body);
+    if (typeof detail === "string") return detail;
+  } catch {
+    // Unexpected server errors can be plain text.
+  }
+  return body || `Request failed (${response.status}).`;
+}
+
 export default function App() {
   const [selectedDocument, setSelectedDocument] = useState(readSavedDocument);
   const { pdf_id: pdfId, filename: fileName, num_chunks: numChunks } = selectedDocument ?? {};
@@ -19,10 +31,12 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [pageImageUrl, setPageImageUrl] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [history, setHistory] = useState([]);
+  const [error, setError] = useState("");
   const fileInputRef = useRef(null);
+  const questionRef = useRef(null);
+  const busy = loading || uploading;
 
   useEffect(() => {
     try {
@@ -32,339 +46,253 @@ export default function App() {
         localStorage.removeItem(DOCUMENT_STORAGE_KEY);
       }
     } catch {
-      // The current document remains available for this page session.
+      // Keep the selection in memory when browser storage is blocked.
     }
   }, [selectedDocument]);
 
-  const uploadFile = useCallback(async (file) => {
-    if (uploading || loading) return;
-    if (!file || !file.name.toLowerCase().endsWith(".pdf")) {
-      alert("Please upload a PDF file.");
+  async function uploadFile(file) {
+    if (!file || busy) return;
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setError("Choose a PDF file.");
       return;
     }
-    setUploading(true);
 
+    setError("");
+    setUploading(true);
     const form = new FormData();
     form.append("file", file);
-
     try {
-      const res = await fetch(`${API_BASE}/upload`, { method: "POST", body: form });
-      if (!res.ok) throw new Error(await res.text());
-      setSelectedDocument(await res.json());
+      const response = await fetch(`${API_BASE}/upload`, { method: "POST", body: form });
+      if (!response.ok) throw new Error(await responseError(response));
+      setSelectedDocument(await response.json());
       setResult(null);
-      setPageImageUrl(null);
       setHistory([]);
     } catch (err) {
-      alert(`Upload failed: ${err.message}`);
+      setError(`Upload failed. ${err.message}`);
     } finally {
       setUploading(false);
     }
-  }, [uploading, loading]);
+  }
 
-  async function handleAsk() {
-    if (!pdfId || uploading || loading || !question.trim()) return;
+  async function handleAsk(event) {
+    event.preventDefault();
+    const submittedQuestion = question.trim();
+    if (!pdfId || busy || !submittedQuestion) return;
+    setError("");
     setLoading(true);
     setResult(null);
 
     try {
-      const res = await fetch(`${API_BASE}/ask`, {
+      const response = await fetch(`${API_BASE}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pdf_id: pdfId, question }),
+        body: JSON.stringify({ pdf_id: pdfId, question: submittedQuestion }),
       });
-      if (res.status === 404) {
+      if (response.status === 404) {
         setSelectedDocument(null);
-        setPageImageUrl(null);
         setHistory([]);
         throw new Error("This document is no longer available. Upload it again.");
       }
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
+      if (!response.ok) throw new Error(await responseError(response));
+      const data = { ...await response.json(), question: submittedQuestion };
       setResult(data);
-      setHistory((h) => [{ question, ...data }, ...h].slice(0, 5));
-      if (data.page_num !== null) {
-        setPageImageUrl(`${API_BASE}/page-image/${pdfId}/${data.page_num}?t=${Date.now()}`);
-      } else {
-        setPageImageUrl(null);
-      }
+      setHistory((previous) => [data, ...previous].slice(0, 5));
     } catch (err) {
-      alert(`Question failed: ${err.message}`);
+      setError(`Question failed. ${err.message}`);
     } finally {
       setLoading(false);
     }
   }
 
-  function handleDrop(e) {
-    e.preventDefault();
+  function handleDrop(event) {
+    event.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) uploadFile(file);
+    uploadFile(event.dataTransfer.files?.[0]);
   }
 
   return (
-    <div style={styles.page}>
-      <GlobalStyles />
-      <div style={styles.container}>
-        <header style={styles.header}>
-          <div style={styles.logoRow}>
-            <div style={styles.logoIcon}>◈</div>
-            <h1 style={styles.title}>GroundLens</h1>
+    <>
+      <header className="site-header">
+        <div className="header-inner">
+          <div className="brand">
+            <img src="/groundlens-logo.png" alt="" width="40" height="40" />
+            <span>GroundLens</span>
           </div>
-          <p style={styles.subtitle}>
-            Ask questions grounded in the actual layout of your document — tables, scans, and text alike.
-          </p>
+        </div>
+      </header>
+
+      <main className="workspace">
+        <header className="intro">
+          <h1>Ask your PDF.<br /> <span>See the evidence.</span></h1>
+          <p>Find answers in text, tables, and scanned pages, then check them against the original document.</p>
         </header>
 
-        {/* Upload zone */}
-        <div
-          style={{
-            ...styles.dropZone,
-            ...(isDragging ? styles.dropZoneActive : {}),
-            ...(pdfId ? styles.dropZoneCompact : {}),
-          }}
-          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/pdf"
-            style={{ display: "none" }}
-            onChange={(e) => uploadFile(e.target.files[0])}
-          />
-          {uploading ? (
-            <div style={styles.dropZoneContent}>
-              <Spinner />
-              <span style={styles.dropZoneText}>Ingesting document…</span>
-            </div>
-          ) : pdfId ? (
-            <div style={styles.dropZoneContent}>
-              <span style={styles.checkIcon}>✓</span>
-              <div>
-                <div style={styles.fileNameCompact}>{fileName}</div>
-                <div style={styles.chunkCount}>{numChunks} chunks indexed — click to replace</div>
-              </div>
-            </div>
-          ) : (
-            <div style={styles.dropZoneContent}>
-              <span style={styles.uploadIcon}>⇧</span>
-              <span style={styles.dropZoneText}>Drop a PDF here, or click to browse</span>
-            </div>
-          )}
-        </div>
-
-        {/* Ask box */}
-        <div style={{ ...styles.askCard, opacity: pdfId ? 1 : 0.5 }}>
-          <div style={styles.askRow}>
-            <input
-              type="text"
-              placeholder="Ask something about this document…"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleAsk()}
-              disabled={!pdfId || loading || uploading}
-              style={styles.input}
-            />
-            <button onClick={handleAsk} disabled={!pdfId || loading || uploading} style={styles.askButton}>
-              {loading ? <Spinner small /> : "Ask →"}
-            </button>
-          </div>
-        </div>
-
-        {/* Answer */}
-        {result && (
-          <div style={styles.answerCard} key={result.answer}>
-            <div style={styles.answerHeader}>
-              <span style={styles.answerLabel}>Answer</span>
-              <ConfidenceBadge level={result.confidence} />
-            </div>
-            <p style={styles.answerText}>{result.answer}</p>
-
-            <div style={styles.groundingRow}>
-              <span style={styles.groundingIcon}>▤</span>
-              <div>
-                <div style={styles.groundingLabel}>Grounded in — page {result.page_num}</div>
-                <div style={styles.groundingText}>{result.grounding || "—"}</div>
-              </div>
-            </div>
-
-            {pageImageUrl && (
-              <PageWithHighlight
-                imageUrl={pageImageUrl}
-                bbox={result.bbox}
-                pageWidthPt={result.page_width_pt}
-                pageHeightPt={result.page_height_pt}
+        <div className="workspace-grid">
+          <div className="controls">
+            <section className="panel control-panel" aria-labelledby="document-title">
+              <h2 id="document-title">Document</h2>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,application/pdf"
+                hidden
+                onChange={(event) => {
+                  uploadFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
               />
+              <button
+                type="button"
+                className={`drop-zone${isDragging ? " is-dragging" : ""}${pdfId ? " has-file" : ""}`}
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  if (!busy) setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                disabled={busy}
+              >
+                <span className="upload-mark" aria-hidden="true">
+                  {uploading ? <Spinner /> : pdfId ? "✓" : "↑"}
+                </span>
+                <span className="upload-copy">
+                  <strong>{uploading ? "Indexing PDF…" : pdfId ? fileName : "Choose a PDF"}</strong>
+                  {!uploading && <span>{pdfId ? `${numChunks} chunks indexed · Replace PDF` : "or drop a file here"}</span>}
+                </span>
+              </button>
+            </section>
+
+            <section className="panel control-panel" aria-labelledby="question-title">
+              <h2 id="question-title">Question</h2>
+              <form onSubmit={handleAsk}>
+                <label className="sr-only" htmlFor="question">Question about your PDF</label>
+                <input
+                  id="question"
+                  ref={questionRef}
+                  className="question-input"
+                  placeholder={pdfId ? "What does the document say?" : "Upload a PDF to get started"}
+                  value={question}
+                  onChange={(event) => setQuestion(event.target.value)}
+                  disabled={!pdfId || busy}
+                />
+                <button className="ask-button" type="submit" disabled={!pdfId || busy || !question.trim()}>
+                  {loading ? <><Spinner /> Asking…</> : <>Ask GroundLens <span aria-hidden="true">→</span></>}
+                </button>
+              </form>
+              {error && <p className="error" role="alert">{error}</p>}
+            </section>
+
+            {history.length > 1 && (
+              <section className="panel control-panel" aria-labelledby="history-title">
+                <h2 id="history-title">Previous questions</h2>
+                <ul className="history">
+                  {history.slice(1).map((item, index) => (
+                    <li key={`${item.question}-${index}`}>
+                      <button type="button" disabled={busy} onClick={() => {
+                        setQuestion(item.question);
+                        questionRef.current?.focus();
+                      }}>
+                        {item.question} <span aria-hidden="true">↗</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
           </div>
-        )}
 
-        {/* History */}
-        {history.length > 1 && (
-          <div style={styles.historySection}>
-            <div style={styles.historyTitle}>Previous questions</div>
-            {history.slice(1).map((h, i) => (
-              <div key={i} style={styles.historyItem} onClick={() => { setQuestion(h.question); }}>
-                <span style={styles.historyQ}>{h.question}</span>
-                <ConfidenceBadge level={h.confidence} small />
+          <section className="panel evidence-panel" aria-labelledby="evidence-title" aria-busy={busy} aria-live="polite">
+            <div className="evidence-header">
+              <h2 id="evidence-title">Answer &amp; evidence</h2>
+              {result && <ConfidenceBadge level={result.confidence} />}
+            </div>
+            {result ? <Evidence result={result} pdfId={pdfId} /> : (
+              <div className="empty-evidence">
+                {busy ? <Spinner /> : <DocumentIllustration />}
+                <h3>{loading ? "Looking through your PDF…" : uploading ? "Preparing your document…" : "Your answers will appear here"}</h3>
+                {!busy && <p>Ask a question to see the answer and inspect its source page.</p>}
               </div>
-            ))}
+            )}
+          </section>
+        </div>
+      </main>
+    </>
+  );
+}
+
+function Evidence({ result, pdfId }) {
+  const pageNumber = result.page_num == null ? null : result.page_num + 1;
+  const imageUrl = pageNumber == null ? null : `${API_BASE}/page-image/${pdfId}/${result.page_num}`;
+
+  return (
+    <div className="evidence-body">
+      <p className="answered-question">{result.question}</p>
+      <p className="answer-text">{result.answer}</p>
+      {(result.grounding || imageUrl) && (
+        <div className="source">
+          <div className="source-header">
+            <h3>{pageNumber == null ? "Grounding" : `Source · Page ${pageNumber}`}</h3>
+            {imageUrl && <a href={imageUrl} target="_blank" rel="noreferrer">Open page ↗</a>}
           </div>
-        )}
+          {result.grounding && <blockquote>{result.grounding}</blockquote>}
+          {imageUrl && <PageWithHighlight imageUrl={imageUrl} pageNumber={pageNumber} result={result} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PageWithHighlight({ imageUrl, pageNumber, result }) {
+  const { bbox, page_width_pt: width, page_height_pt: height } = result;
+  const previewRef = useRef(null);
+  const highlightRef = useRef(null);
+  let boxStyle;
+  if (bbox && width > 0 && height > 0) {
+    const [x0, y0, x1, y1] = bbox;
+    boxStyle = {
+      left: `${(x0 / width) * 100}%`,
+      top: `${(y0 / height) * 100}%`,
+      width: `${((x1 - x0) / width) * 100}%`,
+      height: `${((y1 - y0) / height) * 100}%`,
+    };
+  }
+
+  function revealHighlight() {
+    const preview = previewRef.current;
+    const highlight = highlightRef.current;
+    if (!preview || !highlight) return;
+    const viewport = preview.getBoundingClientRect();
+    const region = highlight.getBoundingClientRect();
+    if (region.bottom > viewport.bottom || region.top < viewport.top) {
+      preview.scrollTop += region.top - viewport.top - 12;
+    }
+  }
+
+  return (
+    <div className="page-preview" ref={previewRef} tabIndex={0} role="region" aria-label="Source PDF preview">
+      <div className="page-sheet">
+        <img src={imageUrl} alt={`Source PDF page ${pageNumber}`} onLoad={revealHighlight} />
+        {boxStyle && <div ref={highlightRef} className="page-highlight" style={boxStyle} aria-hidden="true" />}
       </div>
     </div>
   );
 }
 
-function PageWithHighlight({ imageUrl, bbox, pageWidthPt, pageHeightPt }) {
-  const hasBox = bbox && pageWidthPt && pageHeightPt;
-  let boxStyle = null;
-  if (hasBox) {
-    const [x0, y0, x1, y1] = bbox;
-    boxStyle = {
-      position: "absolute",
-      left: `${(x0 / pageWidthPt) * 100}%`,
-      top: `${(y0 / pageHeightPt) * 100}%`,
-      width: `${((x1 - x0) / pageWidthPt) * 100}%`,
-      height: `${((y1 - y0) / pageHeightPt) * 100}%`,
-      border: "2.5px solid #f43f5e",
-      background: "rgba(244, 63, 94, 0.14)",
-      borderRadius: 4,
-      pointerEvents: "none",
-      animation: "pulseBox 1.6s ease-in-out infinite",
-    };
-  }
+function ConfidenceBadge({ level }) {
+  const tone = ["high", "medium", "low"].includes(level) ? level : "unknown";
+  return <span className={`confidence confidence-${tone}`}>{tone} confidence</span>;
+}
 
+function Spinner() {
+  return <span className="spinner" aria-hidden="true" />;
+}
+
+function DocumentIllustration() {
   return (
-    <div style={styles.pageImageWrap}>
-      <img src={imageUrl} alt="source page" style={styles.pageImage} />
-      {boxStyle && <div style={boxStyle} />}
+    <div className="document-illustration" aria-hidden="true">
+      <div className="illustration-sheet"><i /><i /><i /></div>
+      <div className="illustration-lens" />
     </div>
   );
 }
-
-function ConfidenceBadge({ level, small }) {
-  const config = {
-    high: { color: "#059669", bg: "#ecfdf5", icon: "●", label: "High confidence" },
-    medium: { color: "#d97706", bg: "#fffbeb", icon: "●", label: "Medium confidence" },
-    low: { color: "#dc2626", bg: "#fef2f2", icon: "●", label: "Low confidence" },
-  };
-  const c = config[level] || { color: "#6b7280", bg: "#f3f4f6", icon: "○", label: level || "unknown" };
-  return (
-    <span
-      style={{
-        display: "inline-flex", alignItems: "center", gap: 5,
-        fontSize: small ? 11 : 12, fontWeight: 600, color: c.color,
-        background: c.bg, padding: small ? "2px 8px" : "4px 10px",
-        borderRadius: 999, whiteSpace: "nowrap",
-      }}
-    >
-      <span style={{ fontSize: 8 }}>{c.icon}</span> {small ? level : c.label}
-    </span>
-  );
-}
-
-function Spinner({ small }) {
-  const size = small ? 16 : 28;
-  return (
-    <div
-      style={{
-        width: size, height: size, borderRadius: "50%",
-        border: `${small ? 2 : 3}px solid rgba(255,255,255,0.25)`,
-        borderTopColor: small ? "#fff" : "#6366f1",
-        animation: "spin 0.7s linear infinite",
-      }}
-    />
-  );
-}
-
-function GlobalStyles() {
-  return (
-    <style>{`
-      @keyframes spin { to { transform: rotate(360deg); } }
-      @keyframes pulseBox {
-        0%, 100% { box-shadow: 0 0 0 0 rgba(244,63,94,0.4); }
-        50% { box-shadow: 0 0 0 6px rgba(244,63,94,0); }
-      }
-      @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-      body { margin: 0; }
-    `}</style>
-  );
-}
-
-const styles = {
-  page: {
-    minHeight: "100vh",
-    background: "linear-gradient(160deg, #0f0f1a 0%, #1a1a2e 45%, #16213e 100%)",
-    fontFamily: "'Segoe UI', system-ui, sans-serif",
-    padding: "48px 16px",
-  },
-  container: { maxWidth: 680, margin: "0 auto" },
-  header: { marginBottom: 32, textAlign: "center" },
-  logoRow: { display: "flex", alignItems: "center", justifyContent: "center", gap: 10, marginBottom: 8 },
-  logoIcon: { fontSize: 26, color: "#818cf8" },
-  title: { fontSize: 30, fontWeight: 700, color: "#f4f4f5", margin: 0, letterSpacing: -0.5 },
-  subtitle: { color: "#a1a1aa", fontSize: 14, maxWidth: 440, margin: "0 auto" },
-
-  dropZone: {
-    border: "2px dashed #3f3f56",
-    borderRadius: 16,
-    padding: "36px 24px",
-    textAlign: "center",
-    cursor: "pointer",
-    background: "rgba(255,255,255,0.02)",
-    transition: "all 0.2s ease",
-    marginBottom: 20,
-  },
-  dropZoneActive: { borderColor: "#818cf8", background: "rgba(129,140,248,0.08)" },
-  dropZoneCompact: { padding: "16px 24px", textAlign: "left", borderStyle: "solid", borderColor: "#2d2d44" },
-  dropZoneContent: { display: "flex", alignItems: "center", justifyContent: "center", gap: 12 },
-  uploadIcon: { fontSize: 22, color: "#818cf8" },
-  checkIcon: {
-    fontSize: 16, color: "#fff", background: "#22c55e", borderRadius: "50%",
-    width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-  },
-  dropZoneText: { color: "#d4d4d8", fontSize: 14, fontWeight: 500 },
-  fileNameCompact: { color: "#f4f4f5", fontSize: 14, fontWeight: 600 },
-  chunkCount: { color: "#71717a", fontSize: 12, marginTop: 2 },
-
-  askCard: { marginBottom: 24, transition: "opacity 0.2s" },
-  askRow: { display: "flex", gap: 10 },
-  input: {
-    flex: 1, padding: "13px 16px", borderRadius: 12, border: "1px solid #2d2d44",
-    background: "rgba(255,255,255,0.03)", color: "#f4f4f5", fontSize: 14, outline: "none",
-  },
-  askButton: {
-    padding: "0 22px", borderRadius: 12, border: "none",
-    background: "linear-gradient(135deg, #6366f1, #8b5cf6)", color: "#fff",
-    fontWeight: 600, fontSize: 14, cursor: "pointer", minWidth: 64,
-    display: "flex", alignItems: "center", justifyContent: "center",
-  },
-
-  answerCard: {
-    background: "rgba(255,255,255,0.04)", border: "1px solid #2d2d44", borderRadius: 16,
-    padding: 24, marginBottom: 20, animation: "fadeIn 0.3s ease",
-  },
-  answerHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
-  answerLabel: { fontSize: 12, fontWeight: 700, color: "#818cf8", textTransform: "uppercase", letterSpacing: 0.6 },
-  answerText: { fontSize: 19, fontWeight: 600, color: "#f4f4f5", margin: "0 0 18px 0", lineHeight: 1.4 },
-
-  groundingRow: { display: "flex", gap: 10, padding: "12px 14px", background: "rgba(255,255,255,0.03)", borderRadius: 10 },
-  groundingIcon: { fontSize: 15, color: "#71717a", marginTop: 1 },
-  groundingLabel: { fontSize: 11, fontWeight: 600, color: "#a1a1aa", textTransform: "uppercase", marginBottom: 3 },
-  groundingText: { fontSize: 13, color: "#d4d4d8", fontFamily: "'Cascadia Code', monospace" },
-
-  pageImageWrap: { marginTop: 18, position: "relative", display: "inline-block", borderRadius: 10, overflow: "hidden" },
-  pageImage: { maxWidth: "100%", display: "block" },
-
-  historySection: { marginTop: 8 },
-  historyTitle: { fontSize: 12, color: "#71717a", marginBottom: 8, fontWeight: 600, textTransform: "uppercase" },
-  historyItem: {
-    display: "flex", justifyContent: "space-between", alignItems: "center",
-    padding: "10px 14px", background: "rgba(255,255,255,0.02)", borderRadius: 10,
-    marginBottom: 6, cursor: "pointer", fontSize: 13,
-  },
-  historyQ: { color: "#a1a1aa" },
-};
