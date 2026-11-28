@@ -107,14 +107,11 @@ def detect_regions(pdf_path: str, page_num: int) -> list[Region]:
       3. Find text regions, excluding anything overlapping (1) or (2)
     Returns regions sorted top-to-bottom (reading order).
     """
-    doc = fitz.open(pdf_path)
-
     table_regions = _detect_table_regions(pdf_path, page_num)
-    image_regions = _detect_image_regions(doc, page_num)
-    exclude = [r.bbox for r in table_regions] + [r.bbox for r in image_regions]
-    text_regions = _detect_text_regions(doc, page_num, exclude)
-
-    doc.close()
+    with fitz.open(pdf_path) as doc:
+        image_regions = _detect_image_regions(doc, page_num)
+        exclude = [r.bbox for r in table_regions] + [r.bbox for r in image_regions]
+        text_regions = _detect_text_regions(doc, page_num, exclude)
 
     all_regions = table_regions + image_regions + text_regions
     all_regions.sort(key=lambda r: r.bbox[1])

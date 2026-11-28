@@ -10,6 +10,15 @@ __pycache__/
 # Environment variables
 .env
 
+# Generated dependencies and application data
+frontend/node_modules/
+frontend/dist/
+/uploaded_pdfs/
+/chroma_db/
+/chroma_db_test/
+/chroma_db_eval/
+/eval/eval_report.json
+
 # VS Code
 .vscode/
 

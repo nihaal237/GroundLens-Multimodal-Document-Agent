@@ -1,0 +1,17 @@
+[
+  {
+    "pdf_file": "sample_doc.pdf",
+    "question": "By what percentage did overall enrollment increase compared to the previous quarter?",
+    "answers": ["18%", "18 percent"]
+  },
+  {
+    "pdf_file": "sample_doc.pdf",
+    "question": "How many patients completed the trial at Site B in Lahore?",
+    "answers": ["91", "91 patients"]
+  },
+  {
+    "pdf_file": "sample_doc.pdf",
+    "question": "What was the dropout rate at Site C in Islamabad?",
+    "answers": ["12.7%", "12.7 percent"]
+  }
+]

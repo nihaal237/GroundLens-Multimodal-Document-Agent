@@ -14,7 +14,7 @@ The current ingestion pipeline detects regions within each page. A mixed page
 can yield a Markdown table, OCR text from an embedded image, and native text
 paragraphs. Try it with `test_data/sample_mixed_page.pdf`.
 
-### 🧭 Automatic page routing
+### 🧭 Region detection
 pdfplumber detects tables, and PyMuPDF locates embedded images and native
 text blocks. The detector skips native text blocks that substantially
 overlap a table or image.
@@ -50,7 +50,7 @@ lives on the page" — which is what makes visual grounding possible later.
 ### 🖼️ Grounded answering via vision-language model
 Instead of answering from retrieved text alone, the agent renders the
 *actual source page as an image* and hands it to a VLM (Qwen2-VL, or any
-OpenAI-compatible vision model — currently wired to Gemini's free tier). The
+OpenAI-compatible vision model). The
 model is prompted to answer using only what's visible in the image, and must
 return a structured `ANSWER` / `GROUNDING` / `CONFIDENCE` response — so every
 answer is traceable to specific visual evidence, not just plausible-sounding
@@ -102,7 +102,7 @@ with zero changes anywhere else in the codebase.
 | Extraction | PyMuPDF, pdfplumber, Tesseract/pytesseract |
 | Chunking & retrieval | Custom layout chunker, ChromaDB, sentence-transformers |
 | Orchestration | LangGraph, LangChain |
-| Vision-language model | Qwen2-VL (self-hosted or via OpenAI-compatible API — currently Gemini free tier) |
+| Vision-language model | Local Qwen2-VL or a hosted OpenAI-compatible vision model |
 | Backend | FastAPI |
 | Frontend | React + Vite |
 | Evaluation | ANLS (Levenshtein-based), DocVQA-compatible format |
@@ -110,6 +110,8 @@ with zero changes anywhere else in the codebase.
 ---
 
 ## Setup
+
+Use Python 3.11 for the pinned dependencies.
 
 ```bash
 python -m venv venv
@@ -156,3 +158,19 @@ npm run dev
 ```
 
 Open `http://localhost:5173`.
+
+The browser remembers the last selected document. The API can use the same
+document ID after a restart as long as the uploaded PDF and its Chroma
+collection are still present. Keep `uploaded_pdfs/` and `chroma_db/` together
+when moving or backing up app data.
+
+## Evaluate sample answers
+
+With the vision backend configured, run this from the repository root:
+
+```bash
+python -m eval.run_eval
+```
+
+The default evaluation uses three labeled questions about
+`test_data/sample_doc.pdf` and writes its report to `eval/eval_report.json`.

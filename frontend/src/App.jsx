@@ -1,11 +1,20 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 
 const API_BASE = "http://localhost:8000";
+const DOCUMENT_STORAGE_KEY = "groundlens.document";
+
+function readSavedDocument() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DOCUMENT_STORAGE_KEY));
+    return typeof saved?.pdf_id === "string" ? saved : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function App() {
-  const [pdfId, setPdfId] = useState(null);
-  const [fileName, setFileName] = useState("");
-  const [numChunks, setNumChunks] = useState(null);
+  const [selectedDocument, setSelectedDocument] = useState(readSavedDocument);
+  const { pdf_id: pdfId, filename: fileName, num_chunks: numChunks } = selectedDocument ?? {};
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -15,15 +24,24 @@ export default function App() {
   const [history, setHistory] = useState([]);
   const fileInputRef = useRef(null);
 
+  useEffect(() => {
+    try {
+      if (selectedDocument) {
+        localStorage.setItem(DOCUMENT_STORAGE_KEY, JSON.stringify(selectedDocument));
+      } else {
+        localStorage.removeItem(DOCUMENT_STORAGE_KEY);
+      }
+    } catch {
+      // The current document remains available for this page session.
+    }
+  }, [selectedDocument]);
+
   const uploadFile = useCallback(async (file) => {
+    if (uploading || loading) return;
     if (!file || !file.name.toLowerCase().endsWith(".pdf")) {
       alert("Please upload a PDF file.");
       return;
     }
-    setFileName(file.name);
-    setResult(null);
-    setPageImageUrl(null);
-    setHistory([]);
     setUploading(true);
 
     const form = new FormData();
@@ -32,19 +50,19 @@ export default function App() {
     try {
       const res = await fetch(`${API_BASE}/upload`, { method: "POST", body: form });
       if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
-      setPdfId(data.pdf_id);
-      setNumChunks(data.num_chunks);
+      setSelectedDocument(await res.json());
+      setResult(null);
+      setPageImageUrl(null);
+      setHistory([]);
     } catch (err) {
       alert(`Upload failed: ${err.message}`);
-      setFileName("");
     } finally {
       setUploading(false);
     }
-  }, []);
+  }, [uploading, loading]);
 
   async function handleAsk() {
-    if (!pdfId || !question.trim()) return;
+    if (!pdfId || uploading || loading || !question.trim()) return;
     setLoading(true);
     setResult(null);
 
@@ -54,6 +72,12 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pdf_id: pdfId, question }),
       });
+      if (res.status === 404) {
+        setSelectedDocument(null);
+        setPageImageUrl(null);
+        setHistory([]);
+        throw new Error("This document is no longer available. Upload it again.");
+      }
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
       setResult(data);
@@ -140,10 +164,10 @@ export default function App() {
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleAsk()}
-              disabled={!pdfId || loading}
+              disabled={!pdfId || loading || uploading}
               style={styles.input}
             />
-            <button onClick={handleAsk} disabled={!pdfId || loading} style={styles.askButton}>
+            <button onClick={handleAsk} disabled={!pdfId || loading || uploading} style={styles.askButton}>
               {loading ? <Spinner small /> : "Ask →"}
             </button>
           </div>

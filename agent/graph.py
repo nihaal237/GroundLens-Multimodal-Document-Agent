@@ -146,8 +146,11 @@ def build_graph(store: DocumentStore, top_k: int = 4):
     return graph.compile()
 
 
-def ingest_document(pdf_path: str, store: DocumentStore) -> int:
+def ingest_document(pdf_path: str, store: DocumentStore, *, source_pdf: str | None = None) -> int:
     chunks = chunk_document(pdf_path)
+    if source_pdf is not None:
+        for chunk in chunks:
+            chunk.source_pdf = source_pdf
     store.add_chunks(chunks)
     return len(chunks)
 

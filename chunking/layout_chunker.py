@@ -33,57 +33,54 @@ class Chunk:
 
 
 def chunk_document(pdf_path: str) -> list[Chunk]:
-    doc = fitz.open(pdf_path)
-    num_pages = len(doc)
-
     chunks: list[Chunk] = []
     chunk_counter = 0
 
-    for page_num in range(num_pages):
-        regions = detect_regions(pdf_path, page_num)
+    with fitz.open(pdf_path) as doc:
+        for page_num in range(len(doc)):
+            regions = detect_regions(pdf_path, page_num)
 
-        for region in regions:
-            if region.region_type == RegionType.TABLE:
-                table = ExtractedTable(page_num=page_num, rows=region.table_rows, bbox=region.bbox)
-                chunks.append(Chunk(
-                    chunk_id=f"{page_num}_{chunk_counter}",
-                    page_num=page_num,
-                    text=table.to_markdown(),
-                    bbox=region.bbox,
-                    region_type="table",
-                    source_pdf=pdf_path,
-                ))
-                chunk_counter += 1
-
-            elif region.region_type == RegionType.IMAGE:
-                ocr_blocks = extract_ocr_region(doc, page_num, region.bbox)
-                if ocr_blocks:
-                    merged_text = "\n".join(b.text for b in ocr_blocks)
+            for region in regions:
+                if region.region_type == RegionType.TABLE:
+                    table = ExtractedTable(page_num=page_num, rows=region.table_rows, bbox=region.bbox)
                     chunks.append(Chunk(
                         chunk_id=f"{page_num}_{chunk_counter}",
                         page_num=page_num,
-                        text=merged_text,
+                        text=table.to_markdown(),
                         bbox=region.bbox,
-                        region_type="ocr_text",
+                        region_type="table",
                         source_pdf=pdf_path,
                     ))
                     chunk_counter += 1
 
-            elif region.region_type == RegionType.TEXT:
-                page = doc[page_num]
-                text = page.get_textbox(fitz.Rect(*region.bbox)).strip()
-                if text:
-                    chunks.append(Chunk(
-                        chunk_id=f"{page_num}_{chunk_counter}",
-                        page_num=page_num,
-                        text=text,
-                        bbox=region.bbox,
-                        region_type="paragraph",
-                        source_pdf=pdf_path,
-                    ))
-                    chunk_counter += 1
+                elif region.region_type == RegionType.IMAGE:
+                    ocr_blocks = extract_ocr_region(doc, page_num, region.bbox)
+                    if ocr_blocks:
+                        merged_text = "\n".join(b.text for b in ocr_blocks)
+                        chunks.append(Chunk(
+                            chunk_id=f"{page_num}_{chunk_counter}",
+                            page_num=page_num,
+                            text=merged_text,
+                            bbox=region.bbox,
+                            region_type="ocr_text",
+                            source_pdf=pdf_path,
+                        ))
+                        chunk_counter += 1
 
-    doc.close()
+                elif region.region_type == RegionType.TEXT:
+                    page = doc[page_num]
+                    text = page.get_textbox(fitz.Rect(*region.bbox)).strip()
+                    if text:
+                        chunks.append(Chunk(
+                            chunk_id=f"{page_num}_{chunk_counter}",
+                            page_num=page_num,
+                            text=text,
+                            bbox=region.bbox,
+                            region_type="paragraph",
+                            source_pdf=pdf_path,
+                        ))
+                        chunk_counter += 1
+
     return chunks
 
 

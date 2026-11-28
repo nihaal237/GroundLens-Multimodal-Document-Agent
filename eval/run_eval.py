@@ -60,7 +60,7 @@ def run_eval(eval_set_path: str, pdf_dir: str) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default="eval/eval_set.json")
-    parser.add_argument("--pdf-dir", default="eval/pdfs")
+    parser.add_argument("--pdf-dir", default="test_data")
     args = parser.parse_args()
 
     report = run_eval(args.data, args.pdf_dir)
